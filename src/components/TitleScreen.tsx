@@ -101,9 +101,6 @@ export function TitleScreen({
         <h1 className="font-display text-4xl font-semibold tracking-tight text-[#233128]">
           ZENLESS
         </h1>
-        <p className="mt-1 text-sm font-medium text-[#536459]">
-          Reverse Anger Management Simulator
-        </p>
 
         {/* Clean Unboxed Stats Strip */}
         <div className="mt-4 flex w-full items-center justify-center gap-5 border-y border-[#26322B]/10 py-2.5">

@@ -5,7 +5,7 @@
  * - Synthesizes crisp Web Audio API gameplay SFX (kalimba plucks, singing bowl, rage-spike buzzers, crash deflate).
  */
 const MENU_MUSIC_VOLUME = 0.34;
-const MENU_MUSIC_URL = '/audio/zenn-music.ogg';
+const MENU_MUSIC_URL = './audio/zenn-music.ogg';
 
 export class ZenAudioEngine {
   private ctx: AudioContext | null = null;
