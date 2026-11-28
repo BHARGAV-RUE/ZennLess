@@ -1050,7 +1050,7 @@ export default function App() {
     <main className="flex h-[100dvh] w-full items-center justify-center overflow-hidden bg-[#EAE5DA]">
       <div
         ref={stageRef}
-        className="relative h-full w-full overflow-hidden bg-[#F4F1EA] sm:h-[min(94dvh,860px)] sm:w-auto sm:aspect-[9/16] sm:rounded-[32px] sm:border sm:border-[#26322B]/12 sm:shadow-[0_24px_64px_rgba(35,49,40,0.16)]"
+        className="relative h-full w-full overflow-hidden bg-[#F4F1EA] sm:h-[min(94dvh,860px)] sm:max-w-[calc(100vw-24px)] sm:w-auto sm:aspect-[9/16] sm:rounded-[32px] sm:border sm:border-[#26322B]/12 sm:shadow-[0_24px_64px_rgba(35,49,40,0.16)]"
       >
         <canvas
           ref={canvasRef}

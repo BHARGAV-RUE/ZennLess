@@ -1,4 +1,4 @@
-name: Ship ZENLESS (Web + Signed Android)
+name: Ship ZENLESS (HTML5 Portal ZIP + Signed Android APK)
 
 on:
   push:
@@ -32,11 +32,16 @@ jobs:
       - name: Build web bundle
         run: npm run build
 
-      - name: Upload Web Build (itch.io / Netlify / Pages)
+      - name: Package HTML5 Portal ZIP (root index.html)
+        run: |
+          cd dist
+          zip -r ../zenless-web-portal.zip .
+
+      - name: Upload HTML5 Portal ZIP (Poki / CrazyGames / GameDistribution / itch.io)
         uses: actions/upload-artifact@v4
         with:
-          name: web-build
-          path: dist/
+          name: zenless-web-portal
+          path: zenless-web-portal.zip
           if-no-files-found: error
 
       - name: Add and sync Capacitor Android platform
@@ -91,17 +96,16 @@ jobs:
             fs.writeFileSync(path, gradle);
           "
 
-      - name: Build signed Android APK and AAB
+      - name: Build signed Android APK
         run: |
           cd android
           chmod +x gradlew
-          ./gradlew assembleRelease bundleRelease
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../zenless-release.apk
 
-      - name: Upload Signed Android Release (APK + AAB)
+      - name: Upload Signed Android APK
         uses: actions/upload-artifact@v4
         with:
-          name: android-release
-          path: |
-            android/app/build/outputs/apk/release/app-release.apk
-            android/app/build/outputs/bundle/release/app-release.aab
+          name: zenless-release-apk
+          path: zenless-release.apk
           if-no-files-found: error
