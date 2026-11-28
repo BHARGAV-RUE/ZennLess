@@ -1,0 +1,6 @@
+{
+  "name": "ZENLESS: Reverse Anger Management Simulator",
+  "description": "A serene pastel-spa 3-lane endless runner disguised as a wellness app that tests your patience with subtle rage-bait mechanics and patronizing encouragement.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
