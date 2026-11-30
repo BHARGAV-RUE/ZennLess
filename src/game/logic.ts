@@ -1,13 +1,22 @@
 import {
   AGGRESSIVE_TAP_MAX_COUNT,
   AGGRESSIVE_TAP_WINDOW_MS,
+  ENLIGHTENMENT_SHOWDOWN_METERS,
+  JUMP_GRAVITY,
+  JUMP_PEAK_HEIGHT,
+  JUMP_VELOCITY,
+  LANE_LERP_60FPS,
+  LATE_RUN_TEASES,
   MAX_BPM,
+  MID_AIR_JUMP_SPIKE_BPM,
   MIN_BPM,
   RAGE_SPIKE_BPM,
+  SAINT_RANKS,
+  SAINTS_TRIAL_SHUFFLE_LOCK_METERS,
+  SHUFFLE_BASE_THEMES,
   SHUFFLE_SHIFT_METERS,
   SWIPE_THRESHOLD_PX,
   THEMES,
-  THEME_ORDER,
 } from './constants';
 import type {
   LaneIndex,
@@ -17,6 +26,8 @@ import type {
   PlayerState,
   RunSummary,
   SabotageType,
+  SaintRank,
+  SaintRankId,
   SwipeDirection,
   ThemeId,
 } from './types';
@@ -59,6 +70,28 @@ export function clampLane(lane: number): LaneIndex {
 }
 
 /**
+ * Advances visualLane toward targetLane using frame-rate independent interpolation
+ * calibrated to ~0.32 lerp per frame at 60 FPS (~100-130ms per full lane shift),
+ * allowing instant mid-transition direction reversals.
+ */
+export function stepHorizontalLane(
+  visualLane: number,
+  targetLane: number,
+  dt: number,
+  lerpPer60FpsFrame: number = LANE_LERP_60FPS,
+): { nextVisualLane: number; laneVelocity: number } {
+  const safeDt = Math.max(0.001, dt);
+  const diff = targetLane - visualLane;
+  if (Math.abs(diff) < 0.004) {
+    return { nextVisualLane: targetLane, laneVelocity: 0 };
+  }
+  const alpha = 1 - Math.pow(1 - lerpPer60FpsFrame, safeDt * 60);
+  const nextVisualLane = visualLane + diff * alpha;
+  const laneVelocity = (nextVisualLane - visualLane) / safeDt;
+  return { nextVisualLane, laneVelocity };
+}
+
+/**
  * Prunes tap timestamps outside the 1.5s aggression window and determines
  * whether rapid tapping (> 4 taps in 1.5s) occurred.
  */
@@ -77,14 +110,14 @@ export function evaluateTapAggression(
 }
 
 /**
- * Checks whether a swipe is an aggressive mid-air flail (swiping while already jumping).
+ * Checks whether a swipe is an aggressive mid-air flail (swiping up while already airborne).
  */
 export function isAggressiveMidAirSwipe(
   player: Pick<PlayerState, 'isJumping'>,
   direction: SwipeDirection,
 ): boolean {
   if (!player.isJumping) return false;
-  return direction === 'up' || direction === 'left' || direction === 'right';
+  return direction === 'up';
 }
 
 /**
@@ -123,7 +156,6 @@ export function applyExamHallNoiseSwipe(
   currentNoise: number,
   swipeVelocityPxPerSec: number,
 ): { nextNoise: number; triggeredLibrarian: boolean } {
-  // Normal calm swipes (~250-500 px/s) add little noise; fast swipes spike hard
   const spike =
     swipeVelocityPxPerSec >= 900
       ? 45
@@ -171,13 +203,14 @@ export function unlockThemeWithCoins(
 
 /**
  * Evaluates collision between the player and an obstacle in normalized depth space.
- * Player sits near z = 0.08..0.15.
+ * Player sits near z = 0.09. Tight Z-window avoids trailing phantom hits behind the player,
+ * and low hurdle threshold 0.18 gives responsive early-takeoff jump clearance.
  */
 export function checkObstacleCollision(
   player: Pick<PlayerState, 'visualLane' | 'yOffset' | 'slideTimer'>,
   obstacle: Pick<ObstacleEntity, 'lane' | 'targetLane' | 'laneLerp' | 'z' | 'kind'>,
 ): boolean {
-  if (obstacle.z < 0.04 || obstacle.z > 0.135) {
+  if (obstacle.z < 0.065 || obstacle.z > 0.118) {
     return false;
   }
 
@@ -190,7 +223,7 @@ export function checkObstacleCollision(
   }
 
   if (obstacle.kind === 'low') {
-    return player.yOffset < 0.46;
+    return player.yOffset < 0.18;
   }
   if (obstacle.kind === 'overhead') {
     return player.slideTimer <= 0.02;
@@ -212,7 +245,44 @@ export function checkCoinCollection(
   if (Math.abs(player.visualLane - visualCoinLane) > 0.48) {
     return false;
   }
-  return player.yOffset < 0.85;
+  return player.yOffset < 0.95;
+}
+
+/**
+ * Generates a guaranteed-passable row of 1-2 obstacles and 1 coin lane.
+ * At least one lane is always unobstructed so no unjumpable 3-lane wall can spawn.
+ */
+export function generateObstaclePattern(params: {
+  multiLaneChance: number;
+  randLaneA: number;
+  randKindA: number;
+  randMulti: number;
+  randLaneB: number;
+  randKindB: number;
+  randCoin: number;
+}): {
+  obstacles: Array<{ lane: LaneIndex; kind: ObstacleKind }>;
+  coinLane: LaneIndex;
+} {
+  const laneA = Math.min(2, Math.floor(params.randLaneA * 3)) as LaneIndex;
+  const kindA = pickObstacleKind(params.randKindA);
+  const obstacles: Array<{ lane: LaneIndex; kind: ObstacleKind }> = [
+    { lane: laneA, kind: kindA },
+  ];
+
+  const remaining = ([0, 1, 2] as LaneIndex[]).filter((l) => l !== laneA);
+  let safeLane: LaneIndex = remaining[0];
+
+  if (params.randMulti < params.multiLaneChance) {
+    const laneBIdx = Math.min(remaining.length - 1, Math.floor(params.randLaneB * remaining.length));
+    const laneB = remaining[laneBIdx];
+    obstacles.push({ lane: laneB, kind: pickObstacleKind(params.randKindB) });
+    safeLane = remaining.find((l) => l !== laneB) ?? remaining[0];
+  } else {
+    safeLane = remaining[Math.min(remaining.length - 1, Math.floor(params.randCoin * remaining.length))];
+  }
+
+  return { obstacles, coinLane: safeLane };
 }
 
 /**
@@ -227,12 +297,13 @@ export function computeDifficulty(distanceMeters: number): {
   return {
     speedZPerSec: 0.42 + progress * 0.34,
     spawnIntervalSec: 1.48 - progress * 0.62,
-    multiLaneChance: 0.12 + progress * 0.38,
+    multiLaneChance: 0.14 + progress * 0.38,
   };
 }
 
 /**
  * Determines the active theme when Shuffle Mode (shifts every 400m) is enabled.
+ * Cycles Themes 1-5 up to 10,000m, then locks permanently to Theme 6: The Saint's Trial.
  */
 export function resolveThemeForDistance(
   baseTheme: ThemeId,
@@ -240,10 +311,70 @@ export function resolveThemeForDistance(
   shuffleMode: boolean,
 ): ThemeId {
   if (!shuffleMode) return baseTheme;
-  const startIndex = THEME_ORDER.indexOf(baseTheme);
+  if (distanceMeters >= SAINTS_TRIAL_SHUFFLE_LOCK_METERS) {
+    return 'saints-trial';
+  }
+  const startIndex = SHUFFLE_BASE_THEMES.indexOf(baseTheme);
   const safeStart = startIndex === -1 ? 0 : startIndex;
   const shifts = Math.floor(Math.max(0, distanceMeters) / SHUFFLE_SHIFT_METERS);
-  return THEME_ORDER[(safeStart + shifts) % THEME_ORDER.length];
+  return SHUFFLE_BASE_THEMES[(safeStart + shifts) % SHUFFLE_BASE_THEMES.length];
+}
+
+export function getRankById(rankId: SaintRankId | null): SaintRank | null {
+  if (!rankId) return null;
+  return SAINT_RANKS.find((r) => r.id === rankId) ?? null;
+}
+
+export function getRankForDistance(distanceMeters: number): SaintRank | null {
+  let achieved: SaintRank | null = null;
+  for (const rank of SAINT_RANKS) {
+    if (distanceMeters >= rank.thresholdMeters) {
+      achieved = rank;
+    }
+  }
+  return achieved;
+}
+
+export function getHigherRank(
+  a: SaintRankId | null,
+  b: SaintRankId | null,
+): SaintRankId | null {
+  const idxA = a ? SAINT_RANKS.findIndex((r) => r.id === a) : -1;
+  const idxB = b ? SAINT_RANKS.findIndex((r) => r.id === b) : -1;
+  if (idxA < 0 && idxB < 0) return null;
+  return idxA >= idxB ? a : b;
+}
+
+export function getNextUnlockedRank(
+  currentRunHighest: SaintRankId | null,
+  distanceMeters: number,
+): SaintRank | null {
+  const target = getRankForDistance(distanceMeters);
+  if (!target) return null;
+  const currentIdx = currentRunHighest
+    ? SAINT_RANKS.findIndex((r) => r.id === currentRunHighest)
+    : -1;
+  const targetIdx = SAINT_RANKS.findIndex((r) => r.id === target.id);
+  return targetIdx > currentIdx ? target : null;
+}
+
+export function getLateRunTeaseMilestone(
+  distanceMeters: number,
+  lastShownMilestone: number,
+): { milestone: number; message: string } | null {
+  if (distanceMeters < 15000) return null;
+  const index = Math.floor((distanceMeters - 15000) / 2000);
+  const milestone = 15000 + index * 2000;
+  if (milestone <= lastShownMilestone) return null;
+  const message = LATE_RUN_TEASES[index % LATE_RUN_TEASES.length];
+  return { milestone, message };
+}
+
+export function shouldTriggerShowdown(
+  distanceMeters: number,
+  alreadyTriggered: boolean,
+): boolean {
+  return !alreadyTriggered && distanceMeters >= ENLIGHTENMENT_SHOWDOWN_METERS;
 }
 
 /**
@@ -310,6 +441,8 @@ export function buildRunSummary(params: {
   timeoutsTriggered: number;
   themeAtEnd: ThemeId;
   previousBest: number;
+  highestRankAchieved?: SaintRankId | null;
+  roastSeed?: number;
 }): RunSummary {
   const roundedDistance = Math.max(0, Math.round(params.distance));
   const roundedPeak = Math.min(MAX_BPM, Math.max(MIN_BPM, Math.round(params.peakBpm)));
@@ -318,6 +451,16 @@ export function buildRunSummary(params: {
     roundedPeak,
     params.timeoutsTriggered,
   );
+  const resolvedRankId =
+    params.highestRankAchieved ??
+    getRankForDistance(roundedDistance)?.id ??
+    null;
+  const rank = getRankById(resolvedRankId);
+  const rishiRoast =
+    rank && rank.roasts.length > 0
+      ? rank.roasts[Math.abs(params.roastSeed ?? roundedDistance) % rank.roasts.length]
+      : null;
+
   return {
     distance: roundedDistance,
     peakBpm: roundedPeak,
@@ -326,13 +469,19 @@ export function buildRunSummary(params: {
     ratingNote,
     themeAtEnd: params.themeAtEnd,
     isNewBest: roundedDistance > params.previousBest,
+    highestRankAchieved: resolvedRankId,
+    rishiRoast,
   };
 }
 
+/**
+ * Balanced mix of ground hurdles (low -> jump), overhead gates/banners (overhead -> slide),
+ * and full-height lane blockers (full -> switch lanes).
+ */
 export function pickObstacleKind(rand: number): ObstacleKind {
-  if (rand < 0.36) return 'low';
-  if (rand < 0.70) return 'overhead';
+  if (rand < 0.42) return 'low';
+  if (rand < 0.7) return 'overhead';
   return 'full';
 }
 
-export { RAGE_SPIKE_BPM };
+export { JUMP_GRAVITY, JUMP_PEAK_HEIGHT, JUMP_VELOCITY, MID_AIR_JUMP_SPIKE_BPM, RAGE_SPIKE_BPM };

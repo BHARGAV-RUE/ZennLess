@@ -9,6 +9,7 @@ const MENU_MUSIC_URL = './audio/zenn-music.ogg';
 
 export class ZenAudioEngine {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
   private muted = false;
   private menuAudio: HTMLAudioElement | null = null;
   private menuDesired = false;
@@ -18,6 +19,16 @@ export class ZenAudioEngine {
     this.muted = muted;
     if (this.menuAudio) {
       this.menuAudio.muted = muted;
+    }
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setValueAtTime(muted ? 0 : 1, this.ctx.currentTime);
+    }
+    if (this.ctx) {
+      if (muted && this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      } else if (!muted && this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
     }
   }
 
@@ -98,7 +109,7 @@ export class ZenAudioEngine {
     this.fadeFrameId = requestAnimationFrame(step);
   }
 
-  private ensureContext(): AudioContext | null {
+  private ensureContext(): { ctx: AudioContext; out: AudioNode } | null {
     if (this.muted) return null;
     if (typeof window === 'undefined') return null;
     const AudioCtx =
@@ -109,11 +120,19 @@ export class ZenAudioEngine {
 
     if (!this.ctx) {
       this.ctx = new AudioCtx();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.setValueAtTime(this.muted ? 0 : 1, this.ctx.currentTime);
+      this.masterGain.connect(this.ctx.destination);
+    }
+    if (!this.masterGain) {
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.setValueAtTime(this.muted ? 0 : 1, this.ctx.currentTime);
+      this.masterGain.connect(this.ctx.destination);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume().catch(() => {});
     }
-    return this.ctx;
+    return { ctx: this.ctx, out: this.masterGain };
   }
 
   public unlock(): void {
@@ -124,8 +143,9 @@ export class ZenAudioEngine {
    * Soft marimba/kalimba pluck for lane switches, jumps, and slides.
    */
   public playKalimbaPluck(kind: 'lane' | 'jump' | 'slide'): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+    const audio = this.ensureContext();
+    if (!audio) return;
+    const { ctx, out } = audio;
 
     const now = ctx.currentTime;
     const pentatonic = [392.0, 440.0, 493.88, 587.33, 659.25];
@@ -159,7 +179,7 @@ export class ZenAudioEngine {
     osc.connect(gain);
     overtone.connect(overtoneGain);
     overtoneGain.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(out);
 
     osc.start(now);
     overtone.start(now);
@@ -168,11 +188,69 @@ export class ZenAudioEngine {
   }
 
   /**
+   * Soft hollow bamboo knock + gentle air whoosh for 2.5D jump takeoff.
+   */
+  public playBambooJumpWhoosh(): void {
+    const audio = this.ensureContext();
+    if (!audio) return;
+    const { ctx, out } = audio;
+
+    const now = ctx.currentTime;
+
+    // Warm hollow bamboo knock
+    const body = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    body.type = 'sine';
+    body.frequency.setValueAtTime(340, now);
+    body.frequency.exponentialRampToValueAtTime(520, now + 0.08);
+    body.frequency.exponentialRampToValueAtTime(240, now + 0.18);
+
+    bodyGain.gain.setValueAtTime(0.001, now);
+    bodyGain.gain.exponentialRampToValueAtTime(0.14, now + 0.015);
+    bodyGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.21);
+
+    body.connect(bodyGain);
+    bodyGain.connect(out);
+    body.start(now);
+    body.stop(now + 0.22);
+
+    // Filtered white-noise air whoosh
+    const dur = 0.2;
+    const sampleCount = Math.floor(ctx.sampleRate * dur);
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / sampleCount);
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(540, now);
+    filter.frequency.exponentialRampToValueAtTime(1450, now + 0.12);
+    filter.Q.value = 1.6;
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.001, now);
+    noiseGain.gain.exponentialRampToValueAtTime(0.11, now + 0.045);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0008, now + dur);
+
+    noise.connect(filter);
+    filter.connect(noiseGain);
+    noiseGain.connect(out);
+    noise.start(now);
+    noise.stop(now + dur);
+  }
+
+  /**
    * Gentle Tibetan singing-bowl chime when collecting Zen Lotus tokens.
    */
   public playSingingBowl(): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+    const audio = this.ensureContext();
+    if (!audio) return;
+    const { ctx, out } = audio;
 
     const now = ctx.currentTime;
     const fundamentals = [528, 660, 792];
@@ -194,7 +272,7 @@ export class ZenAudioEngine {
 
     osc1.connect(gain);
     osc2.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(out);
 
     osc1.start(now);
     osc2.start(now);
@@ -206,8 +284,9 @@ export class ZenAudioEngine {
    * Peaceful harp glissando + optional spa bell when a sabotage event starts.
    */
   public playSabotageGlissando(withSpaBell = false): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+    const audio = this.ensureContext();
+    if (!audio) return;
+    const { ctx, out } = audio;
 
     const now = ctx.currentTime;
     const notes = [392.0, 440.0, 523.25, 587.33, 659.25, 783.99];
@@ -224,7 +303,7 @@ export class ZenAudioEngine {
       gain.gain.exponentialRampToValueAtTime(0.0008, start + 0.36);
 
       osc.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(out);
       osc.start(start);
       osc.stop(start + 0.38);
     });
@@ -238,7 +317,7 @@ export class ZenAudioEngine {
       bellGain.gain.exponentialRampToValueAtTime(0.09, now + 0.01);
       bellGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.9);
       bellOsc.connect(bellGain);
-      bellGain.connect(ctx.destination);
+      bellGain.connect(out);
       bellOsc.start(now);
       bellOsc.stop(now + 0.92);
     }
@@ -248,8 +327,9 @@ export class ZenAudioEngine {
    * Crisp rage-spike buzzer + alert chime when aggression or Exam Hall noise triggers.
    */
   public playKarmaAlert(): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+    const audio = this.ensureContext();
+    if (!audio) return;
+    const { ctx, out } = audio;
 
     const now = ctx.currentTime;
     const buzzer = ctx.createOscillator();
@@ -270,7 +350,7 @@ export class ZenAudioEngine {
 
     buzzer.connect(gain);
     sub.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(out);
     buzzer.start(now);
     sub.start(now);
     buzzer.stop(now + 0.27);
@@ -281,8 +361,9 @@ export class ZenAudioEngine {
    * Comedic deflating slide-whistle + calm sigh chime on collision.
    */
   public playCollisionDeflate(): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
+    const audio = this.ensureContext();
+    if (!audio) return;
+    const { ctx, out } = audio;
 
     const now = ctx.currentTime;
 
@@ -297,7 +378,7 @@ export class ZenAudioEngine {
     whistleGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.52);
 
     whistle.connect(whistleGain);
-    whistleGain.connect(ctx.destination);
+    whistleGain.connect(out);
     whistle.start(now);
     whistle.stop(now + 0.55);
 
@@ -310,7 +391,7 @@ export class ZenAudioEngine {
     chimeGain.gain.exponentialRampToValueAtTime(0.0008, now + 1.05);
 
     chime.connect(chimeGain);
-    chimeGain.connect(ctx.destination);
+    chimeGain.connect(out);
     chime.start(now + 0.28);
     chime.stop(now + 1.08);
   }

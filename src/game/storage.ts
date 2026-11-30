@@ -1,5 +1,5 @@
-import { THEMES, THEME_ORDER } from './constants';
-import type { PersistedProgress, ThemeId } from './types';
+import { SAINT_RANKS, THEMES, THEME_ORDER } from './constants';
+import type { PersistedProgress, SaintRankId, ThemeId } from './types';
 
 const STORAGE_KEY = 'zenless_wellness_progress_v2';
 
@@ -11,12 +11,21 @@ const DEFAULT_PROGRESS: PersistedProgress = {
   selectedTheme: 'zen-garden',
   shuffleMode: false,
   muted: false,
+  highestRank: null,
+  ultimateEnlightenmentBadge: false,
 };
 
 function isThemeId(value: unknown): value is ThemeId {
   return (
     typeof value === 'string' &&
     (THEME_ORDER as string[]).includes(value)
+  );
+}
+
+function isSaintRankId(value: unknown): value is SaintRankId {
+  return (
+    typeof value === 'string' &&
+    SAINT_RANKS.some((r) => r.id === value)
   );
 }
 
@@ -59,6 +68,8 @@ export function loadProgress(): PersistedProgress {
       selectedTheme: selected,
       shuffleMode: Boolean(parsed.shuffleMode),
       muted: Boolean(parsed.muted),
+      highestRank: isSaintRankId(parsed.highestRank) ? parsed.highestRank : null,
+      ultimateEnlightenmentBadge: Boolean(parsed.ultimateEnlightenmentBadge),
     };
   } catch {
     return { ...DEFAULT_PROGRESS, unlockedThemes: ['zen-garden'] };

@@ -1,11 +1,13 @@
-import { ChevronLeft, ChevronRight, Lock, Shuffle, Volume2, VolumeX } from 'lucide-react';
+import { Award, ChevronLeft, ChevronRight, Lock, Shuffle, Volume2, VolumeX } from 'lucide-react';
 import { THEME_ORDER, THEMES } from '../game/constants';
+import { getRankById } from '../game/logic';
 import { isThemeUnlocked } from '../game/storage';
 import type { PersistedProgress, ThemeId } from '../game/types';
 
 interface TitleScreenProps {
   progress: PersistedProgress;
   previewTheme: ThemeId;
+  enteringFromSplash?: boolean;
   onBrowseTheme: (themeId: ThemeId) => void;
   onUnlockTheme: (themeId: ThemeId) => void;
   onToggleShuffle: () => void;
@@ -17,6 +19,7 @@ interface TitleScreenProps {
 export function TitleScreen({
   progress,
   previewTheme,
+  enteringFromSplash = false,
   onBrowseTheme,
   onUnlockTheme,
   onToggleShuffle,
@@ -29,6 +32,7 @@ export function TitleScreen({
   const unlocked = isThemeUnlocked(progress, previewTheme);
   const canAfford = progress.totalCoins >= activeTheme.unlockCost;
   const canStart = unlocked || progress.shuffleMode;
+  const highestRank = getRankById(progress.highestRank);
 
   const handleCycleTheme = (delta: -1 | 1) => {
     onMenuInteract();
@@ -40,7 +44,9 @@ export function TitleScreen({
   return (
     <div
       onPointerDown={onMenuInteract}
-      className="pointer-events-auto absolute inset-0 z-20 flex flex-col justify-between px-5 py-6"
+      className={`pointer-events-auto absolute inset-0 z-20 flex flex-col justify-between px-5 py-6 ${
+        enteringFromSplash ? 'animate-menu-float-up' : ''
+      }`}
       style={{
         background:
           'linear-gradient(180deg, rgba(247,244,237,0.90) 0%, rgba(247,244,237,0.74) 48%, rgba(247,244,237,0.95) 100%)',
@@ -101,6 +107,25 @@ export function TitleScreen({
         <h1 className="font-display text-4xl font-semibold tracking-tight text-[#233128]">
           ZENLESS
         </h1>
+
+        {(progress.ultimateEnlightenmentBadge || highestRank) && (
+          <div className="mt-1.5 flex flex-wrap items-center justify-center gap-1.5">
+            {progress.ultimateEnlightenmentBadge && (
+              <span
+                data-testid="ultimate-enlightenment-badge"
+                className="inline-flex items-center gap-1 rounded-full border border-[#D4972C]/45 bg-[#FDF2D4] px-2.5 py-0.5 text-[11px] font-semibold text-[#87560E] shadow-xs"
+              >
+                <Award size={12} aria-hidden="true" />
+                <span>Ultimate Enlightenment</span>
+              </span>
+            )}
+            {highestRank && (
+              <span className="inline-flex items-center rounded-full border border-[#26322B]/12 bg-[#FAF7EE] px-2.5 py-0.5 text-[11px] font-medium text-[#56675C]">
+                Rank: {highestRank.title}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Clean Unboxed Stats Strip */}
         <div className="mt-4 flex w-full items-center justify-center gap-5 border-y border-[#26322B]/10 py-2.5">
@@ -169,24 +194,28 @@ export function TitleScreen({
           </p>
 
           {!unlocked && (
-            <div className="mt-2.5 flex items-center justify-center">
+            <div className="mt-2.5 flex flex-col items-center justify-center gap-1">
               <button
                 type="button"
+                data-testid={`unlock-theme-${previewTheme}`}
                 disabled={!canAfford}
                 onClick={() => {
                   onMenuInteract();
                   onUnlockTheme(previewTheme);
                 }}
-                className={`min-h-[36px] rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`min-h-[38px] rounded-xl px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
                   canAfford
                     ? 'bg-[#C99B3B] text-white hover:bg-[#B4882F]'
-                    : 'bg-[#26322B]/8 text-[#5D6E62] cursor-not-allowed'
+                    : 'bg-[#26322B]/10 text-[#5D6E62] cursor-not-allowed'
                 }`}
               >
-                {canAfford
-                  ? `Unlock Theme · ${activeTheme.unlockCost} Lotus`
-                  : `Locked · Need ${activeTheme.unlockCost} Lotus`}
+                Unlock for {activeTheme.unlockCost} Zen Lotus
               </button>
+              {!canAfford && (
+                <span className="text-[11px] text-[#7A6A55]">
+                  Need {activeTheme.unlockCost - progress.totalCoins} more Zen Lotus
+                </span>
+              )}
             </div>
           )}
 

@@ -15,7 +15,7 @@ export function PauseModal({
 }: PauseModalProps) {
   return (
     <div
-      className="pointer-events-auto absolute inset-0 z-30 flex items-center justify-center bg-[#233128]/35 px-5"
+      className="pointer-events-auto absolute inset-0 z-40 flex items-center justify-center bg-[#233128]/35 px-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pause-title"
@@ -26,7 +26,7 @@ export function PauseModal({
           id="pause-title"
           className="mt-1 font-display text-2xl font-semibold text-[#233128]"
         >
-          Catch Your Breath
+          Paused
         </h2>
 
         <div className="mt-4 flex items-center justify-center gap-6 border-y border-[#26322B]/10 py-3">
@@ -54,7 +54,7 @@ export function PauseModal({
             }}
             className="min-h-[46px] w-full rounded-xl bg-[#5D866C] px-4 py-2.5 text-sm font-semibold text-white transition-transform hover:bg-[#51775F] active:scale-[0.98]"
           >
-            Resume Session
+            Resume
           </button>
           <button
             type="button"
@@ -74,7 +74,7 @@ export function PauseModal({
             }}
             className="min-h-[44px] w-full rounded-xl px-4 py-2 text-sm font-medium text-[#5D6E62] transition-colors hover:bg-[#26322B]/5"
           >
-            Return to Menu
+            Main Menu
           </button>
         </div>
       </div>

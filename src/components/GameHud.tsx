@@ -1,4 +1,4 @@
-import { BatteryLow, Pause, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { Award, BatteryLow, Pause, Shield, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { MAX_BPM, MIN_BPM, THEMES } from '../game/constants';
 import type { GamePhase, HudSnapshot } from '../game/types';
 
@@ -34,7 +34,7 @@ export function GameHud({
     hud.bpm < 105 ? 'Calm' : hud.bpm < 145 ? 'Tense' : 'Boiling';
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col justify-between">
+    <div className="pointer-events-none absolute inset-0 z-50 flex flex-col justify-between">
       {/* Top HUD Bar */}
       <div className="flex flex-col gap-2 px-3 pt-3">
         <div className="flex items-center justify-between gap-1.5">
@@ -78,7 +78,7 @@ export function GameHud({
           </div>
 
           {/* Top-Right: Mute & Pause buttons */}
-          <div className="pointer-events-auto flex items-center gap-1.5">
+          <div className="pointer-events-auto relative z-50 flex items-center gap-1.5">
             <button
               type="button"
               onClick={(e) => {
@@ -86,7 +86,7 @@ export function GameHud({
                 onToggleMute();
               }}
               aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#26322B]/10 bg-[#FBF9F4]/92 text-[#26322B] shadow-sm transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#5D866C]"
+              className="pointer-events-auto relative z-50 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#26322B]/10 bg-[#FBF9F4]/92 text-[#26322B] shadow-sm transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#5D866C]"
             >
               {muted ? <VolumeX size={18} /> : <Volume2 size={18} />}
             </button>
@@ -96,8 +96,8 @@ export function GameHud({
                 e.currentTarget.blur();
                 onPause();
               }}
-              aria-label="Pause game"
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#26322B]/10 bg-[#FBF9F4]/92 text-[#26322B] shadow-sm transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#5D866C]"
+              aria-label={phase === 'paused' ? 'Resume game' : 'Pause game'}
+              className="pointer-events-auto relative z-50 flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[#26322B]/10 bg-[#FBF9F4]/92 text-[#26322B] shadow-sm transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#5D866C]"
             >
               <Pause size={18} />
             </button>
@@ -117,6 +117,44 @@ export function GameHud({
           >
             {hud.karmaPopup ?? hud.sabotageLabel ?? hud.zenQuote}
           </div>
+
+          {/* Golden Rank Unlock Toast (1.5s non-intrusive banner) */}
+          {hud.rankToast && (
+            <div
+              data-testid="rank-unlock-toast"
+              role="status"
+              className="flex items-center gap-2 rounded-xl border border-[#D4972C]/50 bg-[#FFF7DF]/96 px-3.5 py-1.5 text-xs font-semibold text-[#7A4E0D] shadow-md"
+            >
+              <Award size={14} className="shrink-0 text-[#C48622]" aria-hidden="true" />
+              <span>
+                Rank Attained: {hud.rankToast.title} · {hud.rankToast.meters.toLocaleString()}m
+              </span>
+            </div>
+          )}
+
+          {/* 3-Second Golden Invulnerability Shield Indicator after 25,000m Showdown */}
+          {hud.invulnerableRemaining > 0 && (
+            <div
+              data-testid="golden-shield-hud"
+              className="flex items-center gap-1.5 rounded-xl border border-[#D4972C]/45 bg-[#FFF6DA]/95 px-3 py-1 text-[11px] font-semibold text-[#85540E] shadow-sm"
+            >
+              <Shield size={13} className="shrink-0 text-[#C48622]" aria-hidden="true" />
+              <span className="font-mono-num">
+                Golden Shield · {hud.invulnerableRemaining.toFixed(1)}s
+              </span>
+            </div>
+          )}
+
+          {/* 15,000m+ Mid-Run Teasing Wellness Pop-Up (non-blocking) */}
+          {hud.lateRunToast && (
+            <div
+              data-testid="late-run-tease"
+              role="status"
+              className="max-w-[88%] rounded-xl border border-[#C99B3B]/45 bg-[#FFFDF6]/94 px-3.5 py-1.5 text-center text-xs font-medium text-[#5C4422] shadow-md"
+            >
+              {hud.lateRunToast}
+            </div>
+          )}
 
           {/* Silent Exam Hall Noise Meter */}
           {hud.themeId === 'exam-hall' && (

@@ -1,13 +1,22 @@
-import type { ThemeId, ThemePalette } from './types';
+import type { SaintRank, ThemeId, ThemePalette } from './types';
 
-export const SWIPE_THRESHOLD_PX = 30;
+export const SWIPE_THRESHOLD_PX = 22;
+export const LANE_LERP_60FPS = 0.32;
 export const AGGRESSIVE_TAP_WINDOW_MS = 1500;
 export const AGGRESSIVE_TAP_MAX_COUNT = 4;
 export const RAGE_SPIKE_BPM = 15;
+export const MID_AIR_JUMP_SPIKE_BPM = 8;
+export const JUMP_VELOCITY = 4.2;
+export const JUMP_GRAVITY = 11.5;
+export const JUMP_PEAK_HEIGHT = (JUMP_VELOCITY * JUMP_VELOCITY) / (2 * JUMP_GRAVITY);
 export const MIN_BPM = 60;
 export const MAX_BPM = 180;
 export const FORCED_TIMEOUT_SECONDS = 4.0;
 export const SHUFFLE_SHIFT_METERS = 400;
+export const SAINTS_TRIAL_UNLOCK_COST = 150;
+export const SAINTS_TRIAL_SHUFFLE_LOCK_METERS = 10000;
+export const ENLIGHTENMENT_SHOWDOWN_METERS = 25000;
+export const CONTINUE_SHIELD_SECONDS = 3.0;
 
 export const THEMES: Record<ThemeId, ThemePalette> = {
   'zen-garden': {
@@ -121,6 +130,28 @@ export const THEMES: Record<ThemeId, ThemePalette> = {
     uiInk: '#2D2720',
     uiMuted: '#6B6052',
   },
+  'saints-trial': {
+    id: 'saints-trial',
+    name: "The Saint's Trial",
+    subtitle: 'Spiritual Showdown',
+    tagline: 'Golden mountain clouds, incense altars, and unsolicited wisdom.',
+    unlockCost: SAINTS_TRIAL_UNLOCK_COST,
+    skyTop: '#EBB976',
+    skyBottom: '#FBF1DC',
+    horizonGlow: '#FFE8AD',
+    groundOuter: '#E5D8C1',
+    trackBase: '#F4EBD7',
+    trackStripe: '#E9DCC2',
+    laneDivider: 'rgba(196, 139, 52, 0.44)',
+    accentPrimary: '#B87A24',
+    accentSecondary: '#E7A844',
+    obstacleLowColor: '#9F6A3B',
+    obstacleOverheadColor: '#C58A32',
+    obstacleFullColor: '#B59B78',
+    uiSurface: 'rgba(252, 247, 234, 0.93)',
+    uiInk: '#332515',
+    uiMuted: '#756046',
+  },
 };
 
 export const THEME_ORDER: ThemeId[] = [
@@ -129,6 +160,95 @@ export const THEME_ORDER: ThemeId[] = [
   'customer-support',
   'software-update',
   'exam-hall',
+  'saints-trial',
+];
+
+export const SHUFFLE_BASE_THEMES: ThemeId[] = [
+  'zen-garden',
+  'monday-traffic',
+  'customer-support',
+  'software-update',
+  'exam-hall',
+];
+
+export const SAINT_RANKS: SaintRank[] = [
+  {
+    id: 'beginner-saint',
+    thresholdMeters: 1000,
+    title: 'Beginner Saint',
+    roasts: [
+      'A whole kilometer of calm, undone by mild geometry.',
+      'You mastered patience for 1,000m and immediately tripped.',
+    ],
+  },
+  {
+    id: 'enlightened-one',
+    thresholdMeters: 1500,
+    title: 'Enlightened One',
+    roasts: [
+      'Your third eye blinked at the exact wrong moment.',
+      'Enlightenment achieved; peripheral vision still pending.',
+    ],
+  },
+  {
+    id: 'master-of-karma',
+    thresholdMeters: 2000,
+    title: 'Master of Karma',
+    roasts: [
+      'Turns out karma still enforces lane boundaries.',
+      'You mastered the universe but could not dodge a bamboo stick?',
+    ],
+  },
+  {
+    id: 'supreme-yogi',
+    thresholdMeters: 2500,
+    title: 'Supreme Yogi',
+    roasts: [
+      'Remarkable flexibility. Less remarkable steering.',
+      'The universe has officially unfollowed you.',
+    ],
+  },
+  {
+    id: 'cosmic-ascetic',
+    thresholdMeters: 5000,
+    title: 'Cosmic Ascetic',
+    roasts: [
+      'Five kilometers above worldly attachment, yet humbled by an obstacle.',
+      'Gravity requested a quick word with your ego.',
+    ],
+  },
+  {
+    id: 'ultimate-zen-master',
+    thresholdMeters: 10000,
+    title: 'Ultimate Zen Master',
+    roasts: [
+      'Ten thousand meters of bliss—ruined because your thumb hesitated.',
+      'Legends spoke of your focus, right up until that collision.',
+    ],
+  },
+];
+
+export const RISHI_DISTRACTING_ADVICE: string[] = [
+  'Hydrate, my child.',
+  'Did you lock the front door?',
+  'Sit up straight while running.',
+  'Breathe through your nose.',
+  'Is your posture aligned?',
+  'Remember that email from Tuesday?',
+];
+
+export const LATE_RUN_TEASES: string[] = [
+  'Why are you still playing, my child?',
+  'Your thumbs have achieved nirvana. Your to-do list hasn’t.',
+  'Even the mountain clouds are checking their watch.',
+  'Blink twice if you forgot what sunlight feels like.',
+  'The temple elders are asking if you need water.',
+  'Persistence is noble. Avoiding chores is even nobler.',
+];
+
+export const SHOWDOWN_DIALOGUE: string[] = [
+  'My child... 25,000 metres! You have conquered every obstacle in this world. You have mastered patience, discipline, and perseverance.',
+  'But answer me one question... Have you shown even 1% of this dedication to your actual life? Your dreams aren’t going to achieve themselves! Now go. The real world is waiting for you.',
 ];
 
 export const PATRONIZING_ZEN_QUOTES: string[] = [
@@ -166,3 +286,4 @@ export const RAGE_QUIT_DODGE_QUIPS: string[] = [
   'Running from your feelings?',
   'Once more, with mindfulness.',
 ];
+

@@ -3,9 +3,31 @@ export type ThemeId =
   | 'monday-traffic'
   | 'customer-support'
   | 'software-update'
-  | 'exam-hall';
+  | 'exam-hall'
+  | 'saints-trial';
 
-export type GamePhase = 'title' | 'playing' | 'paused' | 'timeout' | 'gameover';
+export type SaintRankId =
+  | 'beginner-saint'
+  | 'enlightened-one'
+  | 'master-of-karma'
+  | 'supreme-yogi'
+  | 'cosmic-ascetic'
+  | 'ultimate-zen-master';
+
+export interface SaintRank {
+  id: SaintRankId;
+  thresholdMeters: number;
+  title: string;
+  roasts: string[];
+}
+
+export type GamePhase =
+  | 'title'
+  | 'playing'
+  | 'paused'
+  | 'timeout'
+  | 'showdown'
+  | 'gameover';
 
 export type LaneIndex = 0 | 1 | 2;
 
@@ -72,6 +94,8 @@ export interface BlossomVeil {
   rotation: number;
   vRot: number;
   alpha: number;
+  kind?: 'petal' | 'golden-petal' | 'scroll';
+  label?: string;
 }
 
 export interface PlayerState {
@@ -102,6 +126,8 @@ export interface PersistedProgress {
   selectedTheme: ThemeId;
   shuffleMode: boolean;
   muted: boolean;
+  highestRank: SaintRankId | null;
+  ultimateEnlightenmentBadge: boolean;
 }
 
 export interface RunSummary {
@@ -112,6 +138,8 @@ export interface RunSummary {
   ratingNote: string;
   themeAtEnd: ThemeId;
   isNewBest: boolean;
+  highestRankAchieved: SaintRankId | null;
+  rishiRoast: string | null;
 }
 
 export interface HudSnapshot {
@@ -125,6 +153,9 @@ export interface HudSnapshot {
   karmaPopup: string | null;
   sabotageLabel: string | null;
   activeToast: { title: string; body: string; kind: 'battery' | 'update' } | null;
+  rankToast: { title: string; meters: number } | null;
+  lateRunToast: string | null;
+  invulnerableRemaining: number;
   timeoutRemaining: number;
   timeoutProgress: number;
   isHoldingBreath: boolean;

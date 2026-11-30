@@ -2,15 +2,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import { PauseModal } from './components/PauseModal';
 import { SessionSummaryModal } from './components/SessionSummaryModal';
+import { ShowdownOverlay } from './components/ShowdownOverlay';
+import { SplashIntro } from './components/SplashIntro';
 import { TitleScreen } from './components/TitleScreen';
 import { ZenAudioEngine } from './game/audio';
 import {
+  CONTINUE_SHIELD_SECONDS,
   FORCED_TIMEOUT_SECONDS,
+  JUMP_GRAVITY,
+  JUMP_VELOCITY,
   KARMA_POPUPS,
+  MID_AIR_JUMP_SPIKE_BPM,
   MIN_BPM,
   PATRONIZING_ZEN_QUOTES,
   RAGE_SPIKE_BPM,
+  RISHI_DISTRACTING_ADVICE,
   SWIPE_THRESHOLD_PX,
+  THEME_ORDER,
   WELLNESS_TOASTS,
 } from './game/constants';
 import {
@@ -25,11 +33,17 @@ import {
   computePassiveBpmDrift,
   decayNoiseMeter,
   evaluateTapAggression,
+  generateObstaclePattern,
+  getHigherRank,
+  getLateRunTeaseMilestone,
+  getNextUnlockedRank,
+  getRankForDistance,
   isAggressiveMidAirSwipe,
   pickNextSabotage,
-  pickObstacleKind,
   resolveLaneDelta,
   resolveThemeForDistance,
+  shouldTriggerShowdown,
+  stepHorizontalLane,
   unlockThemeWithCoins,
 } from './game/logic';
 import { ZenCanvasRenderer } from './game/renderer';
@@ -46,6 +60,7 @@ import type {
   PlayerState,
   RunSummary,
   SabotageType,
+  SaintRankId,
   SwipeDirection,
   ThemeId,
 } from './game/types';
@@ -70,6 +85,9 @@ interface SimState {
   updateBarCooldown: number;
   noiseLevel: number;
   librarianTimer: number;
+  peakWhooshTimer: number;
+  peakWhooshTriggeredForJump: boolean;
+  jumpBufferTimer: number;
   quoteTimer: number;
   zenQuoteIndex: number;
   karmaPopup: string | null;
@@ -82,6 +100,18 @@ interface SimState {
   shakeTrauma: number;
   hitFlashAlpha: number;
   nextEntityId: number;
+  runHighestRank: SaintRankId | null;
+  rankToast: { title: string; meters: number } | null;
+  rankToastTimer: number;
+  lastLateTeaseMilestone: number;
+  lateRunToast: string | null;
+  lateRunToastTimer: number;
+  rishiAdviceTimer: number;
+  rishiAdviceText: string;
+  rishiAdviceCooldown: number;
+  showdownTriggered: boolean;
+  showdownTimeSec: number;
+  invulnerableTimer: number;
   player: PlayerState;
   obstacles: ObstacleEntity[];
   coins: CoinEntity[];
@@ -129,6 +159,9 @@ function createInitialSim(progress: PersistedProgress, previewTheme: ThemeId): S
     updateBarCooldown: 6,
     noiseLevel: 0,
     librarianTimer: 0,
+    peakWhooshTimer: 0,
+    peakWhooshTriggeredForJump: false,
+    jumpBufferTimer: 0,
     quoteTimer: 5.5,
     zenQuoteIndex: 0,
     karmaPopup: null,
@@ -141,6 +174,18 @@ function createInitialSim(progress: PersistedProgress, previewTheme: ThemeId): S
     shakeTrauma: 0,
     hitFlashAlpha: 0,
     nextEntityId: 1,
+    runHighestRank: null,
+    rankToast: null,
+    rankToastTimer: 0,
+    lastLateTeaseMilestone: 0,
+    lateRunToast: null,
+    lateRunToastTimer: 0,
+    rishiAdviceTimer: 0,
+    rishiAdviceText: RISHI_DISTRACTING_ADVICE[0],
+    rishiAdviceCooldown: 5,
+    showdownTriggered: false,
+    showdownTimeSec: 0,
+    invulnerableTimer: 0,
     player: createInitialPlayer(),
     obstacles: [],
     coins: [],
@@ -152,6 +197,16 @@ export default function App() {
   const [progress, setProgress] = useState<PersistedProgress>(() => loadProgress());
   const [previewTheme, setPreviewTheme] = useState<ThemeId>(() => loadProgress().selectedTheme);
   const [phase, setPhase] = useState<GamePhase>('title');
+  const [splashPhase, setSplashPhase] = useState<'active' | 'exiting' | 'done'>(() => {
+    if (
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('autostart') === '1'
+    ) {
+      return 'done';
+    }
+    return 'active';
+  });
+  const [enteredFromSplash, setEnteredFromSplash] = useState(false);
   const [summary, setSummary] = useState<RunSummary | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(() => ({
     distance: 0,
@@ -164,6 +219,9 @@ export default function App() {
     karmaPopup: null,
     sabotageLabel: null,
     activeToast: null,
+    rankToast: null,
+    lateRunToast: null,
+    invulnerableRemaining: 0,
     timeoutRemaining: FORCED_TIMEOUT_SECONDS,
     timeoutProgress: 0,
     isHoldingBreath: false,
@@ -179,16 +237,32 @@ export default function App() {
   const audioRef = useRef<ZenAudioEngine>(new ZenAudioEngine());
   const progressRef = useRef<PersistedProgress>(progress);
   const previewThemeRef = useRef<ThemeId>(previewTheme);
+  const splashPhaseRef = useRef<'active' | 'exiting' | 'done'>(splashPhase);
+  const splashTimerRef = useRef<number | null>(null);
   const simRef = useRef<SimState>(createInitialSim(progress, previewTheme));
 
   progressRef.current = progress;
   previewThemeRef.current = previewTheme;
+  splashPhaseRef.current = splashPhase;
 
   useEffect(() => {
     audioRef.current.setMuted(progress.muted);
   }, [progress.muted]);
 
+  useEffect(() => {
+    return () => {
+      if (splashTimerRef.current !== null) {
+        window.clearTimeout(splashTimerRef.current);
+      }
+    };
+  }, []);
+
   const syncDocumentState = useCallback((nextPhase: GamePhase) => {
+    if (splashPhaseRef.current === 'active' && nextPhase === 'title') {
+      document.body.dataset.state = 'splash';
+      delete document.body.dataset.substate;
+      return;
+    }
     document.body.dataset.state = nextPhase === 'timeout' ? 'playing' : nextPhase;
     if (nextPhase === 'timeout') {
       document.body.dataset.substate = 'timeout';
@@ -196,6 +270,26 @@ export default function App() {
       delete document.body.dataset.substate;
     }
   }, []);
+
+  const handleDismissSplash = useCallback(() => {
+    if (splashPhaseRef.current !== 'active') return;
+    splashPhaseRef.current = 'exiting';
+    audioRef.current.unlock();
+    audioRef.current.playSingingBowl();
+    audioRef.current.startMenuMusic();
+    setEnteredFromSplash(true);
+    setSplashPhase('exiting');
+    syncDocumentState('title');
+
+    if (splashTimerRef.current !== null) {
+      window.clearTimeout(splashTimerRef.current);
+    }
+    splashTimerRef.current = window.setTimeout(() => {
+      splashPhaseRef.current = 'done';
+      setSplashPhase('done');
+      splashTimerRef.current = null;
+    }, 520);
+  }, [syncDocumentState]);
 
   const pushHudSnapshot = useCallback((sim: SimState) => {
     let sabotageLabel: string | null = null;
@@ -225,6 +319,9 @@ export default function App() {
       karmaPopup: sim.karmaPopup,
       sabotageLabel,
       activeToast,
+      rankToast: sim.rankToast,
+      lateRunToast: sim.lateRunToast,
+      invulnerableRemaining: Math.max(0, sim.invulnerableTimer),
       timeoutRemaining: Math.max(0, sim.timeoutRemaining),
       timeoutProgress:
         1 - Math.max(0, sim.timeoutRemaining) / FORCED_TIMEOUT_SECONDS,
@@ -237,10 +334,10 @@ export default function App() {
   }, []);
 
   const triggerAggressionSpike = useCallback(
-    (sim: SimState, message: string) => {
+    (sim: SimState, message: string, bpmDelta: number = RAGE_SPIKE_BPM) => {
       const { nextBpm, triggeredTimeout } = applyBpmDelta(
         sim.bpm,
-        RAGE_SPIKE_BPM,
+        bpmDelta,
       );
       sim.bpm = nextBpm;
       sim.peakBpm = Math.max(sim.peakBpm, nextBpm);
@@ -269,20 +366,46 @@ export default function App() {
   }, []);
 
   const startRun = useCallback(
-    (fromUserGesture = true) => {
+    (
+      fromUserGesture = true,
+      options?: { startDistance?: number; forceTheme?: ThemeId },
+    ) => {
       if (fromUserGesture) {
         audioRef.current.unlock();
       }
       audioRef.current.fadeOutAndStopMenuMusic(360);
 
       const p = progressRef.current;
-      const chosenTheme = isThemeUnlocked(p, previewThemeRef.current)
-        ? previewThemeRef.current
-        : p.shuffleMode
+      const chosenTheme = options?.forceTheme
+        ? options.forceTheme
+        : isThemeUnlocked(p, previewThemeRef.current)
           ? previewThemeRef.current
-          : p.selectedTheme;
+          : p.shuffleMode
+            ? previewThemeRef.current
+            : p.selectedTheme;
 
       const fresh = createInitialSim(p, chosenTheme);
+      fresh.baseTheme = chosenTheme;
+      fresh.activeTheme = chosenTheme;
+      if (
+        typeof options?.startDistance === 'number' &&
+        Number.isFinite(options.startDistance) &&
+        options.startDistance > 0
+      ) {
+        const d = options.startDistance;
+        fresh.distance = d;
+        fresh.runHighestRank = getRankForDistance(d)?.id ?? null;
+        fresh.showdownTriggered = d >= 25000;
+        if (d >= 15000) {
+          fresh.lastLateTeaseMilestone =
+            15000 + Math.floor((d - 15000) / 2000) * 2000;
+        }
+        fresh.activeTheme = resolveThemeForDistance(
+          chosenTheme,
+          d,
+          fresh.shuffleMode,
+        );
+      }
       fresh.phase = 'playing';
       fresh.zenQuoteIndex = Math.floor(Math.random() * PATRONIZING_ZEN_QUOTES.length);
       simRef.current = fresh;
@@ -293,6 +416,19 @@ export default function App() {
     },
     [pushHudSnapshot, syncDocumentState],
   );
+
+  const handleContinueEndless = useCallback(() => {
+    const sim = simRef.current;
+    if (sim.phase !== 'showdown') return;
+    sim.obstacles = [];
+    sim.coins = [];
+    sim.invulnerableTimer = CONTINUE_SHIELD_SECONDS;
+    sim.spawnTimer = 1.1;
+    sim.phase = 'playing';
+    setPhase('playing');
+    syncDocumentState('playing');
+    pushHudSnapshot(sim);
+  }, [pushHudSnapshot, syncDocumentState]);
 
   const togglePause = useCallback(() => {
     const sim = simRef.current;
@@ -393,8 +529,16 @@ export default function App() {
         }
       }
 
-      if (isAggressiveMidAirSwipe(sim.player, direction)) {
-        triggerAggressionSpike(sim, KARMA_POPUPS.midAirSwipe);
+      const nearLandingBuffer =
+        direction === 'up' &&
+        sim.player.isJumping &&
+        sim.player.vy < 0 &&
+        sim.player.yOffset <= 0.16;
+
+      if (nearLandingBuffer) {
+        sim.jumpBufferTimer = 0.14;
+      } else if (isAggressiveMidAirSwipe(sim.player, direction)) {
+        triggerAggressionSpike(sim, KARMA_POPUPS.midAirSwipe, MID_AIR_JUMP_SPIKE_BPM);
       }
 
       const inverted = sim.activeSabotage?.type === 'embrace-change';
@@ -404,38 +548,53 @@ export default function App() {
         const nextLane = clampLane(sim.player.lane + delta);
         if (nextLane !== sim.player.lane) {
           sim.player.lane = nextLane;
-          sim.player.squashX = 0.88;
-          sim.player.squashY = 1.12;
+          sim.player.squashX = 1.18;
+          sim.player.squashY = 0.88;
           audioRef.current.playKalimbaPluck('lane');
         }
       } else if (direction === 'up') {
         if (!sim.player.isJumping && sim.player.yOffset <= 0.02) {
           sim.player.isJumping = true;
-          sim.player.vy = 2.95;
+          sim.player.vy = JUMP_VELOCITY;
           sim.player.slideTimer = 0;
+          sim.jumpBufferTimer = 0;
+          sim.peakWhooshTriggeredForJump = false;
           sim.player.squashX = 0.84;
           sim.player.squashY = 1.2;
-          audioRef.current.playKalimbaPluck('jump');
+          audioRef.current.playBambooJumpWhoosh();
         }
       } else if (direction === 'down') {
+        sim.jumpBufferTimer = 0;
         if (sim.player.isJumping) {
-          sim.player.vy = Math.min(sim.player.vy, -3.8);
+          // Immediate fast-fall slam straight into a crouch/slide
+          sim.player.vy = Math.min(sim.player.vy, -8.5);
+          sim.player.yOffset = Math.min(sim.player.yOffset, 0.22);
+          sim.peakWhooshTimer = 0;
+          sim.peakWhooshTriggeredForJump = true;
         }
-        sim.player.slideTimer = 0.62;
-        sim.player.squashX = 1.22;
-        sim.player.squashY = 0.72;
+        sim.player.slideTimer = 0.65;
+        sim.player.squashX = 1.24;
+        sim.player.squashY = 0.68;
         audioRef.current.playKalimbaPluck('slide');
       }
     },
     [triggerAggressionSpike],
   );
 
-  // Support ?autostart=1 on load
+  // Support ?autostart=1 (plus optional ?startDistance= & ?theme= for verification) on load
   useEffect(() => {
     syncDocumentState('title');
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
-      startRun(false);
+      const startParam = Number(params.get('startDistance'));
+      const themeParam = params.get('theme') as ThemeId | null;
+      const forceTheme =
+        themeParam && THEME_ORDER.includes(themeParam) ? themeParam : undefined;
+      startRun(false, {
+        startDistance:
+          Number.isFinite(startParam) && startParam > 0 ? startParam : undefined,
+        forceTheme,
+      });
     }
   }, [startRun, syncDocumentState]);
 
@@ -447,6 +606,13 @@ export default function App() {
       const sim = simRef.current;
 
       if (sim.phase === 'title') {
+        if (splashPhaseRef.current === 'active') {
+          if (key === 'Enter' || key === ' ') {
+            e.preventDefault();
+            handleDismissSplash();
+          }
+          return;
+        }
         audioRef.current.startMenuMusic();
       }
 
@@ -456,6 +622,7 @@ export default function App() {
       }
 
       if (sim.phase === 'title') {
+        if (splashPhaseRef.current !== 'done') return;
         if (key === 'Enter' || key === ' ') {
           e.preventDefault();
           const p = progressRef.current;
@@ -498,7 +665,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [applyPlayerAction, startRun, toggleMute, togglePause]);
+  }, [applyPlayerAction, handleDismissSplash, startRun, toggleMute, togglePause]);
 
   // Non-passive touch gestures + pointer swipe fallback on game stage
   useEffect(() => {
@@ -512,6 +679,7 @@ export default function App() {
     let swipeConsumed = false;
 
     const onTouchStart = (e: TouchEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('button')) return;
       if (simRef.current.phase !== 'playing') return;
       e.preventDefault();
       audioRef.current.unlock();
@@ -525,6 +693,7 @@ export default function App() {
     };
 
     const onTouchMove = (e: TouchEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('button')) return;
       if (simRef.current.phase !== 'playing') return;
       e.preventDefault();
       if (activeTouchId === null || swipeConsumed) return;
@@ -544,6 +713,7 @@ export default function App() {
     };
 
     const onTouchEnd = (e: TouchEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('button')) return;
       if (simRef.current.phase !== 'playing') return;
       e.preventDefault();
       if (activeTouchId === null) return;
@@ -568,9 +738,9 @@ export default function App() {
     let pStartMs = 0;
 
     const onPointerDown = (e: PointerEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('button')) return;
       if (e.pointerType === 'touch') return;
       if (simRef.current.phase !== 'playing') return;
-      if ((e.target as HTMLElement)?.closest('button')) return;
       audioRef.current.unlock();
       pointerDown = true;
       pStartX = e.clientX;
@@ -579,6 +749,7 @@ export default function App() {
     };
 
     const onPointerUp = (e: PointerEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('button')) return;
       if (e.pointerType === 'touch' || !pointerDown) return;
       pointerDown = false;
       if (simRef.current.phase !== 'playing') return;
@@ -636,33 +807,24 @@ export default function App() {
     let hudSyncAccum = 0;
 
     const spawnPattern = (sim: SimState, multiLaneChance: number) => {
-      const laneA = Math.floor(Math.random() * 3) as LaneIndex;
-      const kindA = pickObstacleKind(Math.random());
-      const obsA: ObstacleEntity = {
-        id: sim.nextEntityId++,
-        lane: laneA,
-        targetLane: laneA,
-        laneLerp: 0,
-        z: 1.0,
-        kind: kindA,
-        variant: Math.floor(Math.random() * 4),
-        swerved: false,
-        swerveWarningTimer: 0,
-        swerveTargetLane: null,
-        passed: false,
-      };
-      sim.obstacles.push(obsA);
+      const pattern = generateObstaclePattern({
+        multiLaneChance,
+        randLaneA: Math.random(),
+        randKindA: Math.random(),
+        randMulti: Math.random(),
+        randLaneB: Math.random(),
+        randKindB: Math.random(),
+        randCoin: Math.random(),
+      });
 
-      const otherLanes = ([0, 1, 2] as LaneIndex[]).filter((l) => l !== laneA);
-      if (Math.random() < multiLaneChance) {
-        const laneB = otherLanes[Math.floor(Math.random() * otherLanes.length)];
+      for (const item of pattern.obstacles) {
         sim.obstacles.push({
           id: sim.nextEntityId++,
-          lane: laneB,
-          targetLane: laneB,
+          lane: item.lane,
+          targetLane: item.lane,
           laneLerp: 0,
           z: 1.0,
-          kind: pickObstacleKind(Math.random()),
+          kind: item.kind,
           variant: Math.floor(Math.random() * 4),
           swerved: false,
           swerveWarningTimer: 0,
@@ -671,11 +833,10 @@ export default function App() {
         });
       }
 
-      const coinLane = otherLanes[Math.floor(Math.random() * otherLanes.length)];
       sim.coins.push({
         id: sim.nextEntityId++,
-        lane: coinLane,
-        visualLane: coinLane,
+        lane: pattern.coinLane,
+        visualLane: pattern.coinLane,
         z: 1.04,
         bobPhase: Math.random() * Math.PI * 2,
         collected: false,
@@ -694,6 +855,38 @@ export default function App() {
             rotation: Math.random() * Math.PI * 2,
             vRot: (Math.random() - 0.5) * 3.5,
             alpha: 0.72 + Math.random() * 0.22,
+            kind: 'petal',
+          });
+        }
+      }
+
+      // Theme 6 (The Saint's Trial) sabotage: "Spiritual Distraction" golden petals & "Inner Peace" scrolls
+      if (sim.activeTheme === 'saints-trial' && Math.random() < 0.34) {
+        for (let i = 0; i < 8; i++) {
+          sim.blossoms.push({
+            x: viewW * (0.12 + Math.random() * 0.76),
+            y: viewH * (0.2 + Math.random() * 0.25),
+            vx: (Math.random() - 0.5) * 28,
+            vy: 32 + Math.random() * 28,
+            size: 11 + Math.random() * 11,
+            rotation: Math.random() * Math.PI * 2,
+            vRot: (Math.random() - 0.5) * 3,
+            alpha: 0.78 + Math.random() * 0.2,
+            kind: 'golden-petal',
+          });
+        }
+        if (Math.random() < 0.65) {
+          sim.blossoms.push({
+            x: viewW * (0.26 + Math.random() * 0.48),
+            y: viewH * 0.28,
+            vx: (Math.random() - 0.5) * 18,
+            vy: 42 + Math.random() * 16,
+            size: 18,
+            rotation: (Math.random() - 0.5) * 0.16,
+            vRot: (Math.random() - 0.5) * 0.22,
+            alpha: 0.94,
+            kind: 'scroll',
+            label: 'Inner Peace',
           });
         }
       }
@@ -705,14 +898,20 @@ export default function App() {
       const dt = Math.min(0.05, Math.max(0.001, rawDt));
       const sim = simRef.current;
 
-      rendererRef.current.updateParticles(dt);
-      sim.shakeTrauma = Math.max(0, sim.shakeTrauma - dt * 1.9);
-      sim.hitFlashAlpha = Math.max(0, sim.hitFlashAlpha - dt * 2.4);
+      if (sim.phase !== 'paused') {
+        rendererRef.current.updateParticles(dt);
+        sim.shakeTrauma = Math.max(0, sim.shakeTrauma - dt * 1.9);
+        sim.hitFlashAlpha = Math.max(0, sim.hitFlashAlpha - dt * 2.4);
+      }
 
       if (sim.phase === 'title') {
         sim.timeSec += dt;
         sim.scrollDistance += dt * 4.5;
         sim.player.runCycle += dt * 5.2;
+      } else if (sim.phase === 'showdown') {
+        sim.timeSec += dt;
+        sim.showdownTimeSec += dt;
+        sim.scrollDistance += dt * 2.2;
       } else if (sim.phase === 'timeout') {
         sim.timeSec += dt;
         const coolRate = sim.isHoldingBreath ? 1.35 : 0.75;
@@ -744,6 +943,7 @@ export default function App() {
                 timeoutsTriggered: sim.timeoutsTriggered,
                 themeAtEnd: sim.activeTheme,
                 previousBest: prevBest,
+                highestRankAchieved: sim.runHighestRank,
               });
 
               const updatedProgress: PersistedProgress = {
@@ -755,6 +955,10 @@ export default function App() {
                 ),
                 totalCoins:
                   progressRef.current.totalCoins + runSummary.coinsEarned,
+                highestRank: getHigherRank(
+                  progressRef.current.highestRank,
+                  runSummary.highestRankAchieved,
+                ),
               };
               saveProgress(updatedProgress);
               setProgress(updatedProgress);
@@ -775,6 +979,103 @@ export default function App() {
             sim.distance,
             sim.shuffleMode,
           );
+
+          if (sim.invulnerableTimer > 0) {
+            sim.invulnerableTimer = Math.max(0, sim.invulnerableTimer - dt);
+          }
+          if (sim.rankToastTimer > 0) {
+            sim.rankToastTimer = Math.max(0, sim.rankToastTimer - dt);
+            if (sim.rankToastTimer <= 0) {
+              sim.rankToast = null;
+            }
+          }
+          if (sim.lateRunToastTimer > 0) {
+            sim.lateRunToastTimer = Math.max(0, sim.lateRunToastTimer - dt);
+            if (sim.lateRunToastTimer <= 0) {
+              sim.lateRunToast = null;
+            }
+          }
+
+          // Saint / Rishi Rank milestone check (1,000m .. 10,000m)
+          const unlockedRank = getNextUnlockedRank(sim.runHighestRank, sim.distance);
+          if (unlockedRank) {
+            sim.runHighestRank = unlockedRank.id;
+            sim.rankToast = {
+              title: unlockedRank.title,
+              meters: unlockedRank.thresholdMeters,
+            };
+            sim.rankToastTimer = 1.5;
+            audioRef.current.playSingingBowl();
+
+            const nextBestRank = getHigherRank(
+              progressRef.current.highestRank,
+              unlockedRank.id,
+            );
+            if (nextBestRank !== progressRef.current.highestRank) {
+              const updated = {
+                ...progressRef.current,
+                highestRank: nextBestRank,
+              };
+              saveProgress(updated);
+              setProgress(updated);
+            }
+            pushHudSnapshot(sim);
+          }
+
+          // 15,000m+ Mid-Run Teasing Pop-Ups every 2,000m
+          const lateTease = getLateRunTeaseMilestone(
+            sim.distance,
+            sim.lastLateTeaseMilestone,
+          );
+          if (lateTease) {
+            sim.lastLateTeaseMilestone = lateTease.milestone;
+            sim.lateRunToast = lateTease.message;
+            sim.lateRunToastTimer = 3.5;
+            pushHudSnapshot(sim);
+          }
+
+          // 25,000m Ultimate Enlightenment Showdown (triggers once per run, then continues infinitely)
+          if (shouldTriggerShowdown(sim.distance, sim.showdownTriggered)) {
+            sim.showdownTriggered = true;
+            sim.obstacles = [];
+            sim.coins = [];
+            sim.activeSabotage = null;
+            sim.showdownTimeSec = 0;
+            sim.phase = 'showdown';
+            audioRef.current.playSabotageGlissando(true);
+            audioRef.current.playSingingBowl();
+
+            const prev = progressRef.current;
+            const updated: PersistedProgress = {
+              ...prev,
+              bestDistance: Math.max(prev.bestDistance, Math.round(sim.distance)),
+              highestRank: getHigherRank(
+                prev.highestRank,
+                sim.runHighestRank ?? 'ultimate-zen-master',
+              ),
+              ultimateEnlightenmentBadge: true,
+            };
+            saveProgress(updated);
+            setProgress(updated);
+            setPhase('showdown');
+            syncDocumentState('showdown');
+            pushHudSnapshot(sim);
+          }
+
+          // Theme 6 (The Saint's Trial): Periodic calm Rishi background cameo
+          if (sim.rishiAdviceTimer > 0) {
+            sim.rishiAdviceTimer = Math.max(0, sim.rishiAdviceTimer - dt);
+          } else if (sim.activeTheme === 'saints-trial') {
+            sim.rishiAdviceCooldown -= dt;
+            if (sim.rishiAdviceCooldown <= 0) {
+              sim.rishiAdviceTimer = 2.8;
+              sim.rishiAdviceCooldown = 6.5 + Math.random() * 4.5;
+              sim.rishiAdviceText =
+                RISHI_DISTRACTING_ADVICE[
+                  Math.floor(Math.random() * RISHI_DISTRACTING_ADVICE.length)
+                ];
+            }
+          }
 
           sim.bpm = computePassiveBpmDrift(sim.bpm, speedNorm, dt);
           sim.peakBpm = Math.max(sim.peakBpm, sim.bpm);
@@ -807,28 +1108,54 @@ export default function App() {
               (sim.player.laneVelocity + accel * dt) * Math.exp(-5.4 * dt);
             sim.player.visualLane += sim.player.laneVelocity * dt;
           } else {
-            sim.player.visualLane +=
-              (sim.player.lane - sim.player.visualLane) * Math.min(1, dt * 16);
-            sim.player.laneVelocity = 0;
+            const laneStep = stepHorizontalLane(sim.player.visualLane, sim.player.lane, dt);
+            sim.player.visualLane = laneStep.nextVisualLane;
+            sim.player.laneVelocity = laneStep.laneVelocity;
+          }
+
+          if (sim.peakWhooshTimer > 0) {
+            sim.peakWhooshTimer = Math.max(0, sim.peakWhooshTimer - dt);
+          }
+          if (sim.jumpBufferTimer > 0) {
+            sim.jumpBufferTimer = Math.max(0, sim.jumpBufferTimer - dt);
           }
 
           if (sim.player.isJumping) {
             sim.player.yOffset += sim.player.vy * dt;
-            sim.player.vy -= 9.8 * dt;
+            sim.player.vy -= JUMP_GRAVITY * dt;
+            if (
+              !sim.peakWhooshTriggeredForJump &&
+              sim.player.yOffset >= 0.56 &&
+              sim.player.vy <= 0.6
+            ) {
+              sim.peakWhooshTriggeredForJump = true;
+              sim.peakWhooshTimer = 0.2;
+            }
             if (sim.player.yOffset <= 0) {
               sim.player.yOffset = 0;
               sim.player.vy = 0;
               sim.player.isJumping = false;
-              sim.player.squashX = 1.2;
-              sim.player.squashY = 0.8;
+              sim.peakWhooshTriggeredForJump = false;
+              if (sim.jumpBufferTimer > 0) {
+                sim.jumpBufferTimer = 0;
+                sim.player.isJumping = true;
+                sim.player.vy = JUMP_VELOCITY;
+                sim.player.slideTimer = 0;
+                sim.player.squashX = 0.84;
+                sim.player.squashY = 1.2;
+                audioRef.current.playBambooJumpWhoosh();
+              } else {
+                sim.player.squashX = 1.22;
+                sim.player.squashY = 0.78;
+              }
             }
           }
 
           if (sim.player.slideTimer > 0) {
             sim.player.slideTimer = Math.max(0, sim.player.slideTimer - dt);
           }
-          sim.player.squashX += (1 - sim.player.squashX) * Math.min(1, dt * 12);
-          sim.player.squashY += (1 - sim.player.squashY) * Math.min(1, dt * 12);
+          sim.player.squashX += (1 - sim.player.squashX) * Math.min(1, dt * 16);
+          sim.player.squashY += (1 - sim.player.squashY) * Math.min(1, dt * 16);
           sim.player.runCycle += speedZ * 26 * dt;
 
           sim.quoteTimer -= dt;
@@ -919,7 +1246,7 @@ export default function App() {
               obs.laneLerp = Math.min(1, obs.laneLerp + dt * 5.5);
             }
 
-            if (checkObstacleCollision(sim.player, obs)) {
+            if (sim.invulnerableTimer <= 0 && checkObstacleCollision(sim.player, obs)) {
               sim.hitstopTimer = 0.06;
               sim.defeatBeatTimer = 0.48;
               sim.shakeTrauma = 1.0;
@@ -1024,6 +1351,12 @@ export default function App() {
         activeSabotage: sim.activeSabotage,
         updateBarTimer: sim.updateBarTimer,
         librarianTimer: sim.librarianTimer,
+        rishiAdviceTimer: sim.rishiAdviceTimer,
+        rishiAdviceText: sim.rishiAdviceText,
+        showdownActive: sim.phase === 'showdown',
+        showdownTimeSec: sim.showdownTimeSec,
+        invulnerableRemaining: sim.invulnerableTimer,
+        peakWhooshTimer: sim.peakWhooshTimer,
         shakeX,
         shakeY,
         hitFlashAlpha: sim.hitFlashAlpha,
@@ -1058,16 +1391,27 @@ export default function App() {
           className="block h-full w-full touch-none"
         />
 
-        {phase === 'title' && (
+        {phase === 'title' && splashPhase !== 'active' && (
           <TitleScreen
             progress={progress}
             previewTheme={previewTheme}
+            enteringFromSplash={enteredFromSplash}
             onBrowseTheme={browseTheme}
             onUnlockTheme={handleUnlockTheme}
             onToggleShuffle={toggleShuffleMode}
             onToggleMute={toggleMute}
             onMenuInteract={handleMenuInteract}
-            onStart={() => startRun(true)}
+            onStart={() => {
+              setEnteredFromSplash(false);
+              startRun(true);
+            }}
+          />
+        )}
+
+        {phase === 'title' && splashPhase !== 'done' && (
+          <SplashIntro
+            exiting={splashPhase === 'exiting'}
+            onDismiss={handleDismissSplash}
           />
         )}
 
@@ -1096,6 +1440,13 @@ export default function App() {
             onResume={togglePause}
             onRestart={() => startRun(true)}
             onQuitToTitle={quitToTitle}
+          />
+        )}
+
+        {phase === 'showdown' && (
+          <ShowdownOverlay
+            onContinueEndless={handleContinueEndless}
+            onReturnToTitle={quitToTitle}
           />
         )}
 
